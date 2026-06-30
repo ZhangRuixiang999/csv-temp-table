@@ -168,12 +168,13 @@
         <div class="field">
           <label for="sqlMode">SQL 模式</label>
           <select id="sqlMode">
-            <option value="create_insert" selected>create table + insert</option>
+            <option value="global_temp_view" selected>GLOBAL TEMP VIEW + VALUES</option>
+            <option value="create_insert">create table + insert</option>
             <option value="cache">cache table … as</option>
           </select>
         </div>
         <div class="field">
-          <label for="batchSize">每批 INSERT 行数</label>
+          <label for="batchSize" id="batchSizeLabel">每批 VALUES 行数</label>
           <select id="batchSize">
             <option value="100">100</option>
             <option value="200">200</option>
@@ -187,7 +188,7 @@
         <div class="field field-check">
           <label class="checkbox-row"><input type="checkbox" id="snakeCase" checked /> 列名转 snake_case</label>
         </div>
-        <div class="field field-check">
+        <div class="field field-check" id="dropTableField">
           <label class="checkbox-row"><input type="checkbox" id="dropTable" checked /> 先 DROP TABLE</label>
         </div>
       </div>
@@ -495,6 +496,41 @@
       return prefix + (name || "tmp_upload");
     }
 
+    function viewName() {
+      return ($("tableName").value || "tmp_upload").trim().replace(/[^\w]/g, "_") || "tmp_upload";
+    }
+
+    /** VALUES 子句字面量（与用户平台写法一致：日期用 '2026-06-11' 字符串） */
+    function valuesLiteral(val, col) {
+      const v = transformCellValue(val, col);
+      if (v === "" || v == null) return "NULL";
+      const s = String(v).trim();
+      const type = col.type;
+      if (type === "bigint" || type === "int") {
+        const cleaned = s.replace(/,/g, "");
+        return /^-?\d+$/.test(cleaned) ? cleaned : "NULL";
+      }
+      if (type === "double" || type === "decimal") {
+        const n = parseFloat(s.replace(/%/g, "").replace(/,/g, ""));
+        return Number.isFinite(n) ? String(n) : "NULL";
+      }
+      if (type === "boolean") {
+        if (/^(true|1|是)$/i.test(s)) return "true";
+        if (/^(false|0|否)$/i.test(s)) return "false";
+        return "NULL";
+      }
+      return "'" + s.replace(/'/g, "''") + "'";
+    }
+
+    function syncSqlModeUi() {
+      const mode = $("sqlMode").value;
+      const isGlobal = mode === "global_temp_view";
+      $("dropTableField").style.display = isGlobal ? "none" : "";
+      $("schemaPrefix").closest(".field").style.opacity = isGlobal ? "0.45" : "";
+      $("schemaPrefix").title = isGlobal ? "GLOBAL TEMP VIEW 不使用库名前缀" : "";
+      $("batchSizeLabel").textContent = isGlobal ? "每批 VALUES 行数" : (mode === "cache" ? "每批 UNION 行数" : "每批 INSERT 行数");
+    }
+
     function getHeaderRowIndex() {
       return parseInt($("headerRow").value, 10) - 1;
     }
@@ -686,12 +722,27 @@
       const mode = $("sqlMode").value;
       const batchSize = parseInt($("batchSize").value, 10);
       const lines = [];
-
-      if ($("dropTable").checked) lines.push("drop table if exists " + table + ";", "");
-
       const colDefs = cols.map((c) => "  " + c.name.trim() + " " + hiveType(c.type)).join(",\n");
+      const colNames = cols.map((c) => c.name.trim()).join(", ");
 
-      if (mode === "cache") {
+      if (mode === "global_temp_view") {
+        const view = viewName();
+        lines.push("-- 引用: SELECT * FROM global_temp." + view);
+        lines.push("CREATE OR REPLACE GLOBAL TEMP VIEW " + view + " AS");
+
+        const batches = [];
+        for (let i = 0; i < state.dataRows.length; i += batchSize) {
+          const chunk = state.dataRows.slice(i, i + batchSize);
+          const valueRows = chunk.map((row) => {
+            const vals = cols.map((c) => valuesLiteral(row[c.idx], c)).join(", ");
+            return "  (" + vals + ")";
+          });
+          batches.push("SELECT * FROM VALUES\n" + valueRows.join(",\n") + "\nAS t(" + colNames + ")");
+        }
+        lines.push(batches.length === 1 ? batches[0] + ";" : batches.join("\nUNION ALL\n") + ";");
+      } else if (mode === "cache") {
+        if ($("dropTable").checked) lines.push("drop table if exists " + table + ";", "");
+
         const batches = [];
         for (let i = 0; i < state.dataRows.length; i += batchSize) {
           const chunk = state.dataRows.slice(i, i + batchSize);
@@ -707,6 +758,8 @@
         lines.push("cache table " + table + " as");
         lines.push(batches.join("\nunion all\n") + ";");
       } else {
+        if ($("dropTable").checked) lines.push("drop table if exists " + table + ";", "");
+
         lines.push("create table " + table + " (", colDefs, ");", "");
         for (let i = 0; i < state.dataRows.length; i += batchSize) {
           const chunk = state.dataRows.slice(i, i + batchSize);
@@ -731,6 +784,14 @@
     }
 
     function buildCreateOnly(cols) {
+      const mode = $("sqlMode").value;
+      if (mode === "global_temp_view") {
+        const view = viewName();
+        const colNames = cols.map((c) => c.name.trim()).join(", ");
+        const nulls = cols.map(() => "NULL").join(", ");
+        return "-- 无数据行\nCREATE OR REPLACE GLOBAL TEMP VIEW " + view + " AS\n"
+          + "SELECT * FROM VALUES\n  (" + nulls + ")\nAS t(" + colNames + ")\nWHERE 1 = 0;";
+      }
       const table = fullTableName();
       const colDefs = cols.map((c) => "  " + c.name.trim() + " " + hiveType(c.type)).join(",\n");
       return "create table " + table + " (\n" + colDefs + "\n);";
@@ -835,6 +896,7 @@
     ["tableName", "schemaPrefix", "headerRow", "encoding", "delimiter", "sqlMode", "batchSize", "snakeCase", "dropTable"].forEach((id) => {
       $(id).addEventListener("change", () => {
         if (id === "schemaPrefix") localStorage.setItem("csv-temp-table-schema", $("schemaPrefix").value);
+        if (id === "sqlMode") syncSqlModeUi();
         if (id === "headerRow" || id === "snakeCase") applyHeaderAndColumns();
         else buildSql();
       });
@@ -874,10 +936,14 @@
       const blob = new Blob([$("sqlOut").value], { type: "text/plain;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = fullTableName().replace(/\./g, "_") + ".sql";
+      const mode = $("sqlMode").value;
+      const fname = mode === "global_temp_view" ? viewName() : fullTableName().replace(/\./g, "_");
+      a.download = fname + ".sql";
       a.click();
       URL.revokeObjectURL(a.href);
     });
+
+    syncSqlModeUi();
   </script>
 </body>
 </html>
