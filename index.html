@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CSV 转临时表 SQL</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root, [data-theme="dark"] {
+      --bg: #0f1419; --surface: #1a222d; --surface-deep: #121820; --surface-hover: #222c3a;
+      --border: #2d3a4d; --text: #e8edf4; --muted: #8b9cb3; --placeholder: #5a6b82;
+      --code-text: #c5d0de; --accent: #3d9cf5; --accent-soft: rgba(61,156,245,.12);
+      --positive: #3ecf8e; --warning: #f5a623; --danger: #f07178;
+      --upload-hover: rgba(61,156,245,.08);
+    }
+    [data-theme="light"] {
+      --bg: #f0f3f8; --surface: #fff; --surface-deep: #f7f9fc; --surface-hover: #eef2f7;
+      --border: #d8e0ea; --text: #1a2332; --muted: #64748b; --placeholder: #94a3b8;
+      --code-text: #334155; --accent: #2563eb; --accent-soft: rgba(37,99,235,.1);
+      --positive: #059669; --warning: #d97706; --danger: #dc2626;
+      --upload-hover: rgba(37,99,235,.06);
+    }
+    :root { --radius: 12px; --font: "Noto Sans SC","DM Sans",system-ui,sans-serif; --mono: ui-monospace,"SF Mono","DM Sans",monospace; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100vh; }
+    body { font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.55; }
+    .wrap { max-width: 1400px; margin: 0 auto; padding: 1.75rem 1.25rem 3rem; }
+    .header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+    .badge { display: inline-block; font-size: .68rem; font-weight: 600; letter-spacing: .08em; color: var(--accent); background: var(--accent-soft); padding: .22rem .55rem; border-radius: 6px; margin-bottom: .5rem; }
+    h1 { font-size: clamp(1.3rem,4vw,1.65rem); font-weight: 700; margin: 0 0 .35rem; }
+    .desc { margin: 0; color: var(--muted); font-size: .84rem; }
+    .theme-toggle { flex-shrink: 0; font-family: inherit; font-size: .78rem; padding: .42rem .7rem; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
+    .theme-toggle:hover { border-color: var(--accent); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 1rem; }
+    .card-head { padding: .7rem 1rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+    .card-title { margin: 0; font-size: .84rem; font-weight: 600; }
+    .upload-zone {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem;
+      padding: 2rem 1.25rem; cursor: pointer; transition: background .2s;
+    }
+    .upload-zone:hover, .upload-zone.dragover { background: var(--upload-hover); }
+    .upload-zone input { display: none; }
+    .upload-zone.has-file { padding: 1rem; }
+    .upload-zone h3 { margin: 0; font-size: .9rem; }
+    .upload-zone p { margin: 0; font-size: .78rem; color: var(--muted); }
+    .settings { padding: .8rem 1rem; border-top: 1px solid var(--border); background: var(--surface-deep); display: grid; grid-template-columns: repeat(5, 1fr); gap: .6rem .75rem; }
+    @media (max-width: 900px) { .settings { grid-template-columns: repeat(2, 1fr); } }
+    .settings .field-check { display: flex; align-items: flex-end; }
+    .settings .field-check .checkbox-row { padding-top: 0; margin-bottom: .42rem; }
+    .field label { display: block; font-size: .72rem; font-weight: 600; color: var(--muted); margin-bottom: .2rem; }
+    .field input, .field select {
+      width: 100%; font-family: inherit; font-size: .8rem; padding: .38rem .55rem;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .checkbox-row { display: flex; align-items: center; gap: .35rem; font-size: .78rem; color: var(--muted); cursor: pointer; padding-top: 1.1rem; }
+    .meta-bar { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; padding: .65rem 1rem; border-top: 1px solid var(--border); font-size: .76rem; color: var(--muted); }
+    .meta-bar strong { color: var(--text); }
+    .meta-bar .ok { color: var(--positive); }
+    .col-config-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
+    table.col-config { width: 100%; border-collapse: collapse; font-size: .78rem; }
+    table.col-config th, table.col-config td { border-bottom: 1px solid var(--border); padding: .45rem .6rem; text-align: left; vertical-align: middle; }
+    table.col-config th { position: sticky; top: 0; background: var(--surface-deep); font-weight: 600; z-index: 1; }
+    table.col-config tr:hover td { background: var(--surface-hover); }
+    table.col-config tr.excluded { opacity: .45; }
+    table.col-config input[type="text"] {
+      width: 100%; min-width: 110px; font-family: var(--mono); font-size: .76rem;
+      padding: .3rem .45rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    }
+    table.col-config select {
+      font-family: inherit; font-size: .76rem; padding: .3rem .4rem; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text); min-width: 100px;
+    }
+    .sample-cell { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--code-text); font-family: var(--mono); font-size: .72rem; }
+    .sample-cell .transformed { display: block; color: var(--positive); font-size: .68rem; margin-top: .15rem; }
+    .infer-tag { font-size: .65rem; color: var(--accent); margin-left: .25rem; }
+    .col-extra { min-width: 180px; }
+    .col-extra select, .col-extra input[type="text"] {
+      width: 100%; font-size: .72rem; padding: .25rem .4rem; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text); margin-top: .2rem;
+    }
+    .col-extra .mini-check { display: flex; align-items: center; gap: .3rem; font-size: .72rem; color: var(--muted); white-space: nowrap; }
+    .col-extra .mini-check input { accent-color: var(--accent); }
+    .layout-bottom { display: grid; grid-template-columns: 1fr 1.15fr; gap: 1rem; }
+    @media (max-width: 960px) { .layout-bottom { grid-template-columns: 1fr; } }
+    .preview-wrap { padding: .5rem 1rem 1rem; overflow: auto; max-height: 280px; }
+    table.preview { width: 100%; border-collapse: collapse; font-size: .74rem; }
+    table.preview th, table.preview td { border: 1px solid var(--border); padding: .3rem .5rem; white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+    table.preview th { background: var(--surface-deep); }
+    table.preview th.is-header-row { background: rgba(61,156,245,.15); color: var(--accent); }
+    table.preview td { color: var(--code-text); font-family: var(--mono); }
+    textarea#sqlOut {
+      width: 100%; min-height: 360px; resize: vertical; border: none; outline: none;
+      background: transparent; font-family: var(--mono); font-size: .78rem; line-height: 1.6;
+      padding: 1rem; color: var(--positive);
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: .4rem; padding: .6rem 1rem; border-top: 1px solid var(--border); background: var(--surface-deep); }
+    .btn { font-family: inherit; font-size: .76rem; padding: .36rem .7rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+    .btn:hover { background: var(--surface-hover); }
+    .btn-accent { border-color: rgba(61,156,245,.45); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .btn-success { border-color: rgba(62,207,142,.45); background: rgba(62,207,142,.12); color: var(--positive); font-weight: 600; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .warn-text { padding: .65rem 1rem; font-size: .78rem; color: var(--warning); border-top: 1px solid var(--border); }
+    .empty-hint { padding: 2rem; text-align: center; color: var(--muted); font-size: .82rem; }
+    .open-hint { margin-bottom: 1rem; padding: .65rem 1rem; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-deep); font-size: .8rem; color: var(--muted); }
+    .open-hint code { font-family: var(--mono); color: var(--accent); font-size: .78rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header-row">
+      <div>
+        <span class="badge">Hive / Spark SQL</span>
+        <h1>CSV 转临时表 SQL</h1>
+        <p class="desc">上传 CSV / Excel → 自动识别列 → 可改列名与类型 → 生成完整建表 SQL（纯本地，数据不上传）</p>
+      </div>
+      <button type="button" class="theme-toggle" id="themeToggle"><span id="themeLabel">浅色</span></button>
+    </header>
+
+    <div class="open-hint">
+      若双击 HTML 打不开，请在终端执行：<code>cd csv-temp-table && python3 -m http.server 8765</code>，然后浏览器访问 <code>http://localhost:8765</code>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2 class="card-title">① 上传文件</h2></div>
+      <label class="upload-zone" id="dropZone">
+        <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xls" />
+        <h3 id="uploadTitle">点击或拖拽上传 CSV / Excel</h3>
+        <p>支持 .csv · .tsv · .xlsx · .xls</p>
+      </label>
+      <div class="settings">
+        <div class="field">
+          <label for="tableName">表名</label>
+          <input type="text" id="tableName" placeholder="tmp_my_data" />
+        </div>
+        <div class="field">
+          <label for="schemaPrefix">库名（可自定义）</label>
+          <input type="text" id="schemaPrefix" value="bi_test." placeholder="bi_test." list="schemaPresets" />
+          <datalist id="schemaPresets">
+            <option value="bi_test."></option>
+            <option value="test."></option>
+            <option value="tmp."></option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label for="headerRow">表头行（列名来源）</label>
+          <select id="headerRow"><option value="1">第 1 行（默认）</option></select>
+        </div>
+        <div class="field">
+          <label for="encoding">编码</label>
+          <select id="encoding">
+            <option value="utf-8" selected>UTF-8</option>
+            <option value="gb18030">GBK / GB18030</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="delimiter">分隔符</label>
+          <select id="delimiter">
+            <option value="auto" selected>自动识别</option>
+            <option value=",">逗号</option>
+            <option value="\t">制表符</option>
+            <option value=";">分号</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sqlMode">SQL 模式</label>
+          <select id="sqlMode">
+            <option value="create_insert" selected>create table + insert</option>
+            <option value="cache">cache table … as</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="batchSize">每批 INSERT 行数</label>
+          <select id="batchSize">
+            <option value="100">100</option>
+            <option value="200">200</option>
+            <option value="500">500</option>
+            <option value="1000" selected>1000</option>
+            <option value="2000">2000</option>
+            <option value="3000">3000</option>
+            <option value="5000">5000</option>
+          </select>
+        </div>
+        <div class="field field-check">
+          <label class="checkbox-row"><input type="checkbox" id="snakeCase" checked /> 列名转 snake_case</label>
+        </div>
+        <div class="field field-check">
+          <label class="checkbox-row"><input type="checkbox" id="dropTable" checked /> 先 DROP TABLE</label>
+        </div>
+      </div>
+      <div class="meta-bar" id="metaBar" hidden>
+        <span>文件：<strong id="metaFile">-</strong></span>
+        <span>数据行：<strong class="ok" id="metaRows">0</strong></span>
+        <span>列数：<strong id="metaCols">0</strong></span>
+      </div>
+    </section>
+
+    <section class="card" id="colCard" hidden>
+      <div class="card-head">
+        <h2 class="card-title">② 列配置（可修改列名与类型）</h2>
+        <button type="button" class="btn btn-accent" id="btnReinfer">重新推断类型</button>
+      </div>
+      <div class="col-config-wrap">
+        <table class="col-config">
+          <thead>
+            <tr>
+              <th style="width:36px">#</th>
+              <th style="width:36px">导入</th>
+              <th>原始列名</th>
+              <th>SQL 列名</th>
+              <th>数据类型</th>
+              <th>格式 / 选项</th>
+              <th>样例值 → SQL 值</th>
+            </tr>
+          </thead>
+          <tbody id="colConfigBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="layout-bottom">
+      <section class="card" id="previewCard" hidden>
+        <div class="card-head"><h2 class="card-title">数据预览</h2></div>
+        <div class="preview-wrap"><table class="preview" id="previewTable"></table></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">③ 生成 SQL</h2>
+          <button type="button" class="btn btn-accent" id="btnRegen">刷新 SQL</button>
+        </div>
+        <textarea id="sqlOut" readonly placeholder="上传文件并配置列后，此处自动生成完整建表 SQL…"></textarea>
+        <div class="warn-text" id="warnText" hidden></div>
+        <div class="toolbar">
+          <button type="button" class="btn btn-success" id="btnCopy" disabled>复制 SQL</button>
+          <button type="button" class="btn" id="btnDownloadSql" disabled>下载 .sql</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const TYPE_OPTIONS = [
+      { v: "string", label: "string" },
+      { v: "bigint", label: "bigint" },
+      { v: "int", label: "int" },
+      { v: "double", label: "double" },
+      { v: "decimal", label: "decimal(18,4)" },
+      { v: "boolean", label: "boolean" },
+      { v: "date", label: "date" },
+      { v: "timestamp", label: "timestamp" },
+    ];
+
+    const state = {
+      rawRows: [],
+      fileName: "",
+      columns: [],
+      dataRows: [],
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setTheme(t) {
+      document.documentElement.setAttribute("data-theme", t);
+      $("themeLabel").textContent = t === "light" ? "深色" : "浅色";
+      localStorage.setItem("csv-temp-table-theme", t);
+    }
+    $("themeToggle").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      setTheme(cur === "light" ? "dark" : "light");
+    });
+    setTheme(localStorage.getItem("csv-temp-table-theme") || "dark");
+    if (localStorage.getItem("csv-temp-table-schema")) {
+      $("schemaPrefix").value = localStorage.getItem("csv-temp-table-schema");
+    }
+
+    function detectDelimiter(line) {
+      const cands = [",", "\t", ";", "|"];
+      let best = ",", max = 0;
+      for (const d of cands) {
+        const n = line.split(d).length;
+        if (n > max) { max = n; best = d; }
+      }
+      return best;
+    }
+
+    function parseCsvText(text, delim) {
+      const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+      const nonEmpty = lines.filter((l) => l.trim() !== "");
+      if (!nonEmpty.length) return [];
+      const sep = delim === "auto" ? detectDelimiter(nonEmpty[0]) : delim;
+      const parseLine = (line) => {
+        const out = [];
+        let cur = "", inQ = false;
+        for (let i = 0; i < line.length; i++) {
+          const c = line[i];
+          if (c === '"') {
+            if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+            else inQ = !inQ;
+          } else if (c === sep && !inQ) { out.push(cur); cur = ""; }
+          else cur += c;
+        }
+        out.push(cur);
+        return out.map((s) => s.trim());
+      };
+      return nonEmpty.map(parseLine);
+    }
+
+    function toSnakeCase(name) {
+      return String(name || "col")
+        .trim()
+        .replace(/[^\w\u4e00-\u9fff]+/g, "_")
+        .replace(/([a-z])([A-Z])/g, "$1_$2")
+        .replace(/_+/g, "_")
+        .replace(/^_|_$/g, "")
+        .toLowerCase() || "col";
+    }
+
+    function sanitizeColName(name, idx) {
+      const snake = $("snakeCase").checked;
+      let n = snake ? toSnakeCase(name) : String(name || "").trim().replace(/\s+/g, "_");
+      if (!n || !/^[\w\u4e00-\u9fff]/.test(n)) n = "col_" + (idx + 1);
+      return n.replace(/[^\w\u4e00-\u9fff]/g, "_").replace(/_+/g, "_") || "col_" + (idx + 1);
+    }
+
+    function dedupeNames(names) {
+      const seen = {};
+      return names.map((n) => {
+        let x = n;
+        if (seen[x]) { seen[x]++; x = x + "_" + seen[x]; }
+        else seen[x] = 1;
+        return x;
+      });
+    }
+
+    function isColumnAllEmpty(values) {
+      return !values.length || values.every((v) => v === "" || v == null || String(v).trim() === "");
+    }
+
+    function inferType(values) {
+      const nonEmpty = values.filter((v) => v !== "" && v != null);
+      if (!nonEmpty.length) return "string";
+      const dateRe = /^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}$/;
+      const ymdRe = /^\d{8}$/;
+      const allDate = nonEmpty.every((v) => {
+        const s = String(v).trim();
+        return dateRe.test(s) || ymdRe.test(s);
+      });
+      return allDate ? "date" : "string";
+    }
+
+    function looksLikeSci(val) {
+      const s = String(val ?? "").trim();
+      return /^-?[\d.]+[eE][+\-]?\d+$/.test(s);
+    }
+
+    /** 科学计数法 → 整数字符串（如 1.00267E+11 → 100267000000） */
+    function expandScientific(val) {
+      let s = String(val ?? "").trim().replace(/,/g, "");
+      if (!s) return s;
+      if (/^\d+$/.test(s)) return s;
+      if (/^-?\d+\.0+$/.test(s)) return s.split(".")[0];
+
+      const sciMatch = s.match(/^(-?)([\d.]+)[eE]([+\-]?\d+)$/);
+      if (sciMatch) {
+        const neg = sciMatch[1];
+        const mantissa = sciMatch[2];
+        const exp = parseInt(sciMatch[3], 10);
+        const dot = mantissa.indexOf(".");
+        const intPart = dot === -1 ? mantissa : mantissa.slice(0, dot);
+        const fracPart = dot === -1 ? "" : mantissa.slice(dot + 1);
+        const digits = intPart + fracPart;
+        const decPlaces = fracPart.length;
+        if (exp >= decPlaces) {
+          return neg + digits + "0".repeat(exp - decPlaces);
+        }
+        const splitAt = intPart.length + exp;
+        if (splitAt <= 0) return neg + "0";
+        return neg + digits.slice(0, splitAt);
+      }
+
+      if (/^-?\d+\.\d+$/.test(s)) {
+        const n = Number(s);
+        if (Number.isFinite(n) && Math.abs(n - Math.round(n)) < 1e-9 && Math.abs(n) <= Number.MAX_SAFE_INTEGER) {
+          return String(Math.round(n));
+        }
+      }
+      return s;
+    }
+
+    function pad2(n) { return String(n).padStart(2, "0"); }
+
+    /** 自动规范化日期：2026/6/11、2026-6-11 → { date: '2026-06-11', ... } */
+    function normalizeDateAuto(val) {
+      const s = String(val ?? "").trim();
+      if (!s) return null;
+
+      let m = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+      if (m) {
+        const y = m[1], mo = pad2(m[2]), d = pad2(m[3]);
+        const date = `${y}-${mo}-${d}`;
+        if (m[4] != null) {
+          return { date, timestamp: `${date} ${pad2(m[4])}:${pad2(m[5])}:${pad2(m[6] || "0")}` };
+        }
+        return { date, timestamp: `${date} 00:00:00` };
+      }
+
+      m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      if (m) {
+        const date = `${m[1]}-${m[2]}-${m[3]}`;
+        return { date, timestamp: `${date} 00:00:00` };
+      }
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        return { date: s, timestamp: `${s} 00:00:00` };
+      }
+
+      return null;
+    }
+
+    function defaultExpandSci(type, values, colName) {
+      if (type !== "string" && type !== "bigint" && type !== "int") return false;
+      if (/id|编号|编码/i.test(colName || "")) return true;
+      return values.some((v) => looksLikeSci(v));
+    }
+
+    function transformCellValue(raw, col) {
+      let v = raw;
+      if (col.expandSci && (col.type === "bigint" || col.type === "int" || col.type === "string")) {
+        v = expandScientific(v);
+      }
+      if (col.type === "date" || col.type === "timestamp") {
+        const parsed = normalizeDateAuto(v);
+        if (parsed) {
+          v = col.type === "timestamp" ? parsed.timestamp : parsed.date;
+        }
+      }
+      return v;
+    }
+
+    function hiveType(t) {
+      const map = {
+        string: "string", bigint: "bigint", int: "int", double: "double",
+        decimal: "decimal(18,4)", boolean: "boolean", date: "date", timestamp: "timestamp",
+      };
+      return map[t] || "string";
+    }
+
+    function sqlLiteral(val, col) {
+      const type = col.type;
+      const v = transformCellValue(val, col);
+      if (v === "" || v == null) return "null";
+      const s = String(v).trim();
+      if (type === "bigint" || type === "int") {
+        const cleaned = s.replace(/,/g, "");
+        if (!/^-?\d+$/.test(cleaned)) return "null";
+        return cleaned;
+      }
+      if (type === "double" || type === "decimal") {
+        const n = parseFloat(s.replace(/%/g, "").replace(/,/g, ""));
+        return Number.isFinite(n) ? String(n) : "null";
+      }
+      if (type === "boolean") {
+        if (/^(true|1|是)$/i.test(s)) return "true";
+        if (/^(false|0|否)$/i.test(s)) return "false";
+        return "null";
+      }
+      if (type === "date") {
+        const parsed = normalizeDateAuto(s);
+        const d = parsed ? parsed.date : s;
+        return "date '" + d.replace(/'/g, "''") + "'";
+      }
+      if (type === "timestamp") {
+        const parsed = normalizeDateAuto(s);
+        const ts = parsed ? parsed.timestamp : s;
+        return "timestamp '" + ts.replace(/'/g, "''") + "'";
+      }
+      return "'" + s.replace(/'/g, "''") + "'";
+    }
+
+    function previewSqlValue(raw, col) {
+      const lit = sqlLiteral(raw, col);
+      if (lit === "null") return "null";
+      if (lit.startsWith("date ") || lit.startsWith("timestamp ")) return lit;
+      return lit.length > 28 ? lit.slice(0, 26) + "…" : lit;
+    }
+
+    function fullTableName() {
+      let prefix = ($("schemaPrefix").value || "").trim();
+      if (prefix && !prefix.endsWith(".")) prefix += ".";
+      let name = ($("tableName").value || "tmp_upload").trim().replace(/[^\w.]/g, "_").replace(/^\.+|\.+$/g, "");
+      return prefix + (name || "tmp_upload");
+    }
+
+    function getHeaderRowIndex() {
+      return parseInt($("headerRow").value, 10) - 1;
+    }
+
+    function updateHeaderRowOptions() {
+      const sel = $("headerRow");
+      const prev = sel.value;
+      sel.innerHTML = "";
+      const max = Math.min(state.rawRows.length, 20);
+      for (let i = 1; i <= max; i++) {
+        const opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = "第 " + i + " 行" + (i === 1 ? "（默认）" : "");
+        sel.appendChild(opt);
+      }
+      const noOpt = document.createElement("option");
+      noOpt.value = "0";
+      noOpt.textContent = "无表头（col_1, col_2…）";
+      sel.appendChild(noOpt);
+      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    }
+
+    function applyHeaderAndColumns() {
+      if (!state.rawRows.length) return;
+      const hi = getHeaderRowIndex();
+      let rawHeaders, dataRows;
+      if (hi < 0 || $("headerRow").value === "0") {
+        const colCount = Math.max(...state.rawRows.map((r) => r.length));
+        rawHeaders = Array.from({ length: colCount }, (_, i) => "col_" + (i + 1));
+        dataRows = state.rawRows.map((r) => {
+          const row = [...r];
+          while (row.length < colCount) row.push("");
+          return row.slice(0, colCount);
+        });
+      } else {
+        rawHeaders = state.rawRows[hi].map((h, i) => String(h || "").trim() || "col_" + (i + 1));
+        dataRows = state.rawRows.slice(hi + 1).filter((r) => r.some((c) => c !== ""));
+        const colCount = rawHeaders.length;
+        dataRows = dataRows.map((r) => {
+          const row = [...r];
+          while (row.length < colCount) row.push("");
+          return row.slice(0, colCount);
+        });
+      }
+
+      const sqlNames = dedupeNames(rawHeaders.map((h, i) => sanitizeColName(h, i)));
+      const oldCols = state.columns;
+      state.columns = rawHeaders.map((orig, i) => {
+        const prev = oldCols[i];
+        const colValues = dataRows.map((r) => r[i] ?? "");
+        const inferred = inferType(colValues);
+        const sqlName = prev && prev.original === orig ? prev.name : sqlNames[i];
+        return {
+          original: orig,
+          name: sqlName,
+          type: prev && prev.original === orig && prev.type ? prev.type : inferred,
+          included: prev && prev.original === orig
+            ? prev.included
+            : !isColumnAllEmpty(colValues),
+          inferred,
+          expandSci: prev && prev.original === orig && prev.expandSci != null
+            ? prev.expandSci
+            : defaultExpandSci(inferred, colValues, sqlNames[i]),
+        };
+      });
+      state.dataRows = dataRows;
+      renderColConfig();
+      renderPreview(hi);
+      updateMeta();
+      buildSql();
+    }
+
+    function renderExtraOptions(col, i) {
+      if (col.type === "date" || col.type === "timestamp") {
+        return `<div class="col-extra" style="font-size:.72rem;color:var(--muted);line-height:1.4">
+          自动转标准格式<br><span style="color:var(--positive)">2026/6/11 → '2026-06-11'</span>
+        </div>`;
+      }
+      if (col.type === "bigint" || col.type === "int" || col.type === "string") {
+        return `<div class="col-extra"><label class="mini-check">
+          <input type="checkbox" class="col-expand-sci" data-idx="${i}" ${col.expandSci ? "checked" : ""} />
+          展开科学计数法</label>
+          <div style="font-size:.65rem;color:var(--muted);margin-top:.2rem;line-height:1.35">如 1.00E+11 → 整数<br>精度取决于原值位数</div></div>`;
+      }
+      return '<span style="color:var(--muted);font-size:.72rem">—</span>';
+    }
+
+    function renderColConfig() {
+      const tbody = $("colConfigBody");
+      tbody.innerHTML = state.columns.map((col, i) => {
+        const rawSample = state.dataRows.map((r) => r[i]).find((v) => v !== "" && v != null) ?? "-";
+        const sqlPreview = rawSample !== "-" ? previewSqlValue(rawSample, col) : "-";
+        const typeOpts = TYPE_OPTIONS.map((t) =>
+          `<option value="${t.v}"${col.type === t.v ? " selected" : ""}>${t.label}</option>`
+        ).join("");
+        return `<tr class="${col.included ? "" : "excluded"}" data-idx="${i}">
+          <td>${i + 1}</td>
+          <td><input type="checkbox" class="col-include" data-idx="${i}" ${col.included ? "checked" : ""} /></td>
+          <td>${escapeHtml(col.original)}</td>
+          <td><input type="text" class="col-name" data-idx="${i}" value="${escapeAttr(col.name)}" /></td>
+          <td><select class="col-type" data-idx="${i}">${typeOpts}</select>
+            ${col.type === col.inferred ? '<span class="infer-tag">自动</span>' : ""}</td>
+          <td>${renderExtraOptions(col, i)}</td>
+          <td class="sample-cell" title="${escapeAttr(rawSample)}">
+            ${escapeHtml(String(rawSample))}
+            ${rawSample !== "-" ? `<span class="transformed">→ ${escapeHtml(sqlPreview)}</span>` : ""}
+          </td>
+        </tr>`;
+      }).join("");
+
+      tbody.querySelectorAll(".col-include").forEach((el) => {
+        el.addEventListener("change", (e) => {
+          state.columns[+e.target.dataset.idx].included = e.target.checked;
+          e.target.closest("tr").classList.toggle("excluded", !e.target.checked);
+          buildSql();
+        });
+      });
+      tbody.querySelectorAll(".col-name").forEach((el) => {
+        el.addEventListener("input", (e) => {
+          state.columns[+e.target.dataset.idx].name = e.target.value;
+          buildSql();
+        });
+      });
+      tbody.querySelectorAll(".col-type").forEach((el) => {
+        el.addEventListener("change", (e) => {
+          const idx = +e.target.dataset.idx;
+          const col = state.columns[idx];
+          col.type = e.target.value;
+          if (col.type === "bigint" || col.type === "int" || col.type === "string") {
+            col.expandSci = defaultExpandSci(col.type, state.dataRows.map((r) => r[idx] ?? ""), col.name);
+          }
+          renderColConfig();
+          buildSql();
+        });
+      });
+      tbody.querySelectorAll(".col-expand-sci").forEach((el) => {
+        el.addEventListener("change", (e) => {
+          state.columns[+e.target.dataset.idx].expandSci = e.target.checked;
+          renderColConfig();
+          buildSql();
+        });
+      });
+    }
+
+    function renderPreview(headerIdx) {
+      const table = $("previewTable");
+      const hi = $("headerRow").value === "0" ? -1 : headerIdx;
+      const showRows = state.rawRows.slice(0, 12);
+      if (!showRows.length) { table.innerHTML = ""; return; }
+      const maxCols = Math.max(...showRows.map((r) => r.length));
+      let html = "<thead><tr>";
+      for (let c = 0; c < maxCols; c++) html += `<th>列${c + 1}</th>`;
+      html += "</tr></thead><tbody>";
+      showRows.forEach((row, ri) => {
+        const isHeader = ri === hi;
+        const cells = [];
+        for (let c = 0; c < maxCols; c++) {
+          const cell = row[c] ?? "";
+          cells.push(`<td${isHeader ? ' style="font-weight:600;color:var(--accent)"' : ""}>${escapeHtml(cell)}</td>`);
+        }
+        html += "<tr>" + cells.join("") + "</tr>";
+      });
+      if (state.rawRows.length > 12) {
+        html += `<tr><td colspan="${maxCols}" style="color:var(--muted)">… 共 ${state.rawRows.length} 行</td></tr>`;
+      }
+      html += "</tbody>";
+      table.innerHTML = html;
+    }
+
+    function activeColumns() {
+      return state.columns
+        .map((c, i) => ({ ...c, idx: i }))
+        .filter((c) => c.included && c.name.trim());
+    }
+
+    function buildSql() {
+      const cols = activeColumns();
+      if (!cols.length || !state.dataRows.length) {
+        $("sqlOut").value = cols.length && !state.dataRows.length
+          ? "-- 无数据行，仅建表结构\n" + buildCreateOnly(cols)
+          : "";
+        $("btnCopy").disabled = !$("sqlOut").value;
+        $("btnDownloadSql").disabled = !$("sqlOut").value;
+        $("warnText").hidden = true;
+        return;
+      }
+
+      const table = fullTableName();
+      const mode = $("sqlMode").value;
+      const batchSize = parseInt($("batchSize").value, 10);
+      const lines = [];
+
+      if ($("dropTable").checked) lines.push("drop table if exists " + table + ";", "");
+
+      const colDefs = cols.map((c) => "  " + c.name.trim() + " " + hiveType(c.type)).join(",\n");
+
+      if (mode === "cache") {
+        const batches = [];
+        for (let i = 0; i < state.dataRows.length; i += batchSize) {
+          const chunk = state.dataRows.slice(i, i + batchSize);
+          const parts = chunk.map((row, ri) => {
+            const exprs = cols.map((c) => {
+              const lit = sqlLiteral(row[c.idx], c);
+              return ri === 0 && i === 0 ? lit + " as " + c.name.trim() : lit;
+            });
+            return "select " + exprs.join(", ");
+          });
+          batches.push(parts.join("\nunion all\n"));
+        }
+        lines.push("cache table " + table + " as");
+        lines.push(batches.join("\nunion all\n") + ";");
+      } else {
+        lines.push("create table " + table + " (", colDefs, ");", "");
+        for (let i = 0; i < state.dataRows.length; i += batchSize) {
+          const chunk = state.dataRows.slice(i, i + batchSize);
+          const valueRows = chunk.map((row) => {
+            const vals = cols.map((c) => sqlLiteral(row[c.idx], c)).join(", ");
+            return "  (" + vals + ")";
+          });
+          lines.push("insert into " + table + " values");
+          lines.push(valueRows.join(",\n") + ";", "");
+        }
+      }
+
+      $("sqlOut").value = lines.join("\n");
+      const len = $("sqlOut").value.length;
+      const warn = [];
+      if (state.dataRows.length > 3000) warn.push("数据行 " + state.dataRows.length + " 行，SQL 较大");
+      if (len > 500000) warn.push("约 " + Math.round(len / 1024) + " KB，建议分批执行");
+      $("warnText").hidden = !warn.length;
+      $("warnText").textContent = warn.join("；") + (warn.length ? "。" : "");
+      $("btnCopy").disabled = false;
+      $("btnDownloadSql").disabled = false;
+    }
+
+    function buildCreateOnly(cols) {
+      const table = fullTableName();
+      const colDefs = cols.map((c) => "  " + c.name.trim() + " " + hiveType(c.type)).join(",\n");
+      return "create table " + table + " (\n" + colDefs + "\n);";
+    }
+
+    function updateMeta() {
+      $("metaBar").hidden = false;
+      $("colCard").hidden = false;
+      $("previewCard").hidden = false;
+      $("metaFile").textContent = state.fileName;
+      $("metaRows").textContent = String(state.dataRows.length);
+      $("metaCols").textContent = String(state.columns.length);
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    function escapeAttr(s) {
+      return String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    }
+
+    function loadRawRows(rows, fileName) {
+      state.rawRows = rows;
+      state.fileName = fileName;
+      $("uploadTitle").textContent = fileName;
+      $("dropZone").classList.add("has-file");
+      if (!$("tableName").value) {
+        const base = fileName.replace(/\.[^.]+$/, "").replace(/[^\w\u4e00-\u9fff]+/g, "_").toLowerCase();
+        $("tableName").value = "tmp_" + (base || "upload").slice(0, 40);
+      }
+      updateHeaderRowOptions();
+      applyHeaderAndColumns();
+    }
+
+    function readExcelSheet(sheet) {
+      const range = XLSX.utils.decode_range(sheet["!ref"] || "A1");
+      const rows = [];
+      for (let R = range.s.r; R <= range.e.r; R++) {
+        const row = [];
+        for (let C = range.s.c; C <= range.e.c; C++) {
+          const addr = XLSX.utils.encode_cell({ r: R, c: C });
+          const cell = sheet[addr];
+          if (!cell) { row.push(""); continue; }
+          if (cell.t === "n" && Number.isFinite(cell.v)) {
+            const v = cell.v;
+            if (Number.isInteger(v) && Math.abs(v) >= 1e6) {
+              row.push(String(v));
+            } else if (/[eE]/.test(String(v))) {
+              row.push(expandScientific(String(v)));
+            } else {
+              row.push(String(v));
+            }
+          } else if (cell.w != null) {
+            row.push(String(cell.w).trim());
+          } else {
+            row.push(String(cell.v ?? ""));
+          }
+        }
+        rows.push(row);
+      }
+      return rows;
+    }
+
+    async function readFile(file) {
+      const name = file.name;
+      const lower = name.toLowerCase();
+      if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: "array", cellText: true });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = readExcelSheet(sheet);
+        if (!rows.length) { alert("Excel 为空"); return; }
+        loadRawRows(rows, name);
+        return;
+      }
+      const enc = $("encoding").value;
+      let text;
+      try { text = await file.text(); }
+      catch {
+        const buf = await file.arrayBuffer();
+        text = new TextDecoder(enc).decode(buf);
+      }
+      const rows = parseCsvText(text, $("delimiter").value);
+      if (!rows.length) { alert("未能解析文件，请检查格式。"); return; }
+      loadRawRows(rows, name);
+    }
+
+    const dropZone = $("dropZone");
+    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("dragover"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      const f = e.dataTransfer?.files?.[0];
+      if (f) readFile(f);
+    });
+    $("fileInput").addEventListener("change", () => {
+      const f = $("fileInput").files?.[0];
+      if (f) readFile(f);
+    });
+
+    ["tableName", "schemaPrefix", "headerRow", "encoding", "delimiter", "sqlMode", "batchSize", "snakeCase", "dropTable"].forEach((id) => {
+      $(id).addEventListener("change", () => {
+        if (id === "schemaPrefix") localStorage.setItem("csv-temp-table-schema", $("schemaPrefix").value);
+        if (id === "headerRow" || id === "snakeCase") applyHeaderAndColumns();
+        else buildSql();
+      });
+      if (id === "tableName" || id === "schemaPrefix") {
+        $(id).addEventListener("input", () => {
+          if (id === "schemaPrefix") localStorage.setItem("csv-temp-table-schema", $("schemaPrefix").value);
+          buildSql();
+        });
+      }
+    });
+
+    $("btnReinfer").addEventListener("click", () => {
+      state.columns.forEach((col, i) => {
+        const vals = state.dataRows.map((r) => r[i] ?? "");
+        col.inferred = inferType(vals);
+        col.type = col.inferred;
+        col.expandSci = defaultExpandSci(col.type, vals, col.name);
+      });
+      renderColConfig();
+      buildSql();
+    });
+
+    $("btnRegen").addEventListener("click", buildSql);
+
+    $("btnCopy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("sqlOut").value);
+        $("btnCopy").textContent = "已复制 ✓";
+        setTimeout(() => { $("btnCopy").textContent = "复制 SQL"; }, 1500);
+      } catch {
+        $("sqlOut").select();
+        document.execCommand("copy");
+      }
+    });
+
+    $("btnDownloadSql").addEventListener("click", () => {
+      const blob = new Blob([$("sqlOut").value], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fullTableName().replace(/\./g, "_") + ".sql";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+  </script>
+</body>
+</html>
